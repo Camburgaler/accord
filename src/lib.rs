@@ -1,1 +1,130 @@
-use eldenring::{\n    cs::{CSChrPhysicsModule, CSTaskGroupIndex, CSTaskImp, WorldChrMan},\n    fd4::FD4TaskData,\n    position::HavokPosition,\n    util::system::wait_for_system_init,\n};\nuse fromsoftware_shared::{F32Vector4, FromStatic, OwnedPtr, program::Program, task::*};\nuse std::{\n    net::TcpStream,\n    sync::{\n        Mutex,\n        atomic::{AtomicU64, Ordering},\n    },\n    time::{Duration, SystemTime, UNIX_EPOCH},\n};\nuse telemetry::{TelemetrySocket, TelemetryV2};\n\n#[unsafe(no_mangle)]\n/// # Safety\n///\n/// This is exposed this way such that windows LoadLibrary API can call it. Do not call this yourself.\npub unsafe extern "C" fn DllMain(_hmodule: usize, reason: u32) -> bool {\n    // Check if the reason for the call is DLL_PROCESS_ATTACH.\n    // This indicates that the DLL is being loaded into a process.\n    if reason != 1 {\n        return true;\n    }\n\n    // Kick off new thread.\n    std::thread::spawn(|| {\n        // Wait for game (current program we're injected into) to boot up.\n        // This will block until the game initializes its systems (singletons, statics, etc).\n        wait_for_system_init(&Program::current(), Duration::MAX)\n            .expect("Could not await system init.");\n\n        // Retrieve games task runner.\n        let cs_task = unsafe { CSTaskImp::instance().unwrap() };\n\n        let last_emit_ms = AtomicU64::new(0);\n        let socket = std::sync::Arc::new(Mutex::new(TelemetrySocket::new()));\n        let socket_bg = socket.clone();\n\n        std::thread::spawn(move || {\n            loop {\n                // Attempt connect WITHOUT holding the lock\n                let new_stream = TcpStream::connect("127.0.0.1:5555").ok();\n\n                if let Some(stream) = new_stream {\n                    let mut sock = socket_bg.lock().unwrap();\n                    if sock.stream.is_none() {\n                        sock.set_stream(stream);\n                    }\n                }\n\n                std::thread::sleep(Duration::from_secs(5));\n            }\n        });\n\n        // Register a new task with the game to happen every frame during the gameloops\n        // ChrIns_PostPhysics phase because all the physics calculations have ran at this\n        // point.\n        cs_task.run_recurring(\n            // The registered task will be our closure.\n            move |_: &FD4TaskData| {\n                let now_ms = SystemTime::now()\n                    .duration_since(UNIX_EPOCH)\n                    .unwrap()\n                    .as_millis() as u64;\n\n                let prev = last_emit_ms.load(Ordering::Relaxed);\n\n                if now_ms - prev >= 100 {\n                    last_emit_ms.store(now_ms, Ordering::Relaxed);\n\n                    // Grab the main player from WorldChrMan if it's available. Bail otherwise.\n                    let Some(player) = unsafe { WorldChrMan::instance() }\n                        .ok()\n                        .and_then(|w| w.main_player.as_ref())\n                    else {\n                        return;\n                    };\n\n                    // Grab physics module from player.\n                    let physics: &OwnedPtr<CSChrPhysicsModule> =\n                        &player.chr_ins.module_container.physics;\n\n                    // Send position and direction, plus the pieces needed to\n                    // rebuild a stable world position on the other end: the\n                    // current map cell and the anchor of its map chunk.\n                    let pos: HavokPosition = physics.position;\n                    let yaw: f32 = physics.orientation.to_euler_angles().1; // 0: pitch, 1: yaw, 2: roll\n                    let chunk: F32Vector4 = player.chr_ins.chunk_position;\n                    let block_origin: i32 = player.chr_ins.block_origin.into();\n\n                    let delta_x: f32 = pos.0 - chunk.0;\n                    let delta_y: f32 = pos.1 - chunk.1;\n                    let delta_z: f32 = pos.2 - chunk.2;\n\n                    let frame = TelemetryV2 {\n                        timestamp_ms: now_ms,\n                        yaw: yaw,\n                        local_x: delta_x,\n                        local_y: delta_y,\n                        local_z: delta_z,\n                        block_origin: block_origin,\n                        chunk_x: chunk.0,\n                        chunk_y: chunk.1,\n                        chunk_z: chunk.2,\n                    };\n\n                    let bytes: &[u8] = unsafe {\n                        std::slice::from_raw_parts(\n                            &frame as *const TelemetryV2 as *const u8,\n                            TelemetryV2::SIZE,\n                        )\n                    };\n\n                    if let Ok(mut sock) = socket.lock() {\n                        sock.send(bytes);\n                    }\n                }\n            },\n            // Specify the task group in which physics calculations are already done.\n            CSTaskGroupIndex::ChrIns_PostPhysics,\n        );\n    });\n\n    // Signal that DllMain executed successfully\n    true\n}\n
+use eldenring::{
+    cs::{CSChrPhysicsModule, CSTaskGroupIndex, CSTaskImp, WorldChrMan},
+    fd4::FD4TaskData,
+    position::HavokPosition,
+    util::system::wait_for_system_init,
+};
+use fromsoftware_shared::{F32Vector4, FromStatic, OwnedPtr, program::Program, task::*};
+use std::{
+    net::TcpStream,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use telemetry::{TelemetrySocket, TelemetryV2};
+
+#[unsafe(no_mangle)]
+/// # Safety
+///
+/// This is exposed this way such that windows LoadLibrary API can call it. Do not call this yourself.
+pub unsafe extern "C" fn DllMain(_hmodule: usize, reason: u32) -> bool {
+    // Check if the reason for the call is DLL_PROCESS_ATTACH.
+    // This indicates that the DLL is being loaded into a process.
+    if reason != 1 {
+        return true;
+    }
+
+    // Kick off new thread.
+    std::thread::spawn(|| {
+        // Wait for game (current program we're injected into) to boot up.
+        // This will block until the game initializes its systems (singletons, statics, etc).
+        wait_for_system_init(&Program::current(), Duration::MAX)
+            .expect("Could not await system init.");
+
+        // Retrieve games task runner.
+        let cs_task = unsafe { CSTaskImp::instance().unwrap() };
+
+        let last_emit_ms = AtomicU64::new(0);
+        let socket = std::sync::Arc::new(Mutex::new(TelemetrySocket::new()));
+        let socket_bg = socket.clone();
+
+        std::thread::spawn(move || {
+            loop {
+                // Attempt connect WITHOUT holding the lock
+                let new_stream = TcpStream::connect("127.0.0.1:5555").ok();
+
+                if let Some(stream) = new_stream {
+                    let mut sock = socket_bg.lock().unwrap();
+                    if sock.stream.is_none() {
+                        sock.set_stream(stream);
+                    }
+                }
+
+                std::thread::sleep(Duration::from_secs(5));
+            }
+        });
+
+        // Register a new task with the game to happen every frame during the gameloops
+        // ChrIns_PostPhysics phase because all the physics calculations have ran at this
+        // point.
+        cs_task.run_recurring(
+            // The registered task will be our closure.
+            move |_: &FD4TaskData| {
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64;
+
+                let prev = last_emit_ms.load(Ordering::Relaxed);
+
+                if now_ms - prev >= 100 {
+                    last_emit_ms.store(now_ms, Ordering::Relaxed);
+
+                    // Grab the main player from WorldChrMan if it's available. Bail otherwise.
+                    let Some(player) = unsafe { WorldChrMan::instance() }
+                        .ok()
+                        .and_then(|w| w.main_player.as_ref())
+                    else {
+                        return;
+                    };
+
+                    // Grab physics module from player.
+                    let physics: &OwnedPtr<CSChrPhysicsModule> =
+                        &player.chr_ins.module_container.physics;
+
+                    // Send position and direction, plus the pieces needed to
+                    // rebuild a stable world position on the other end: the
+                    // current map cell and the anchor of its map chunk.
+                    let pos: HavokPosition = physics.position;
+                    let yaw: f32 = physics.orientation.to_euler_angles().1; // 0: pitch, 1: yaw, 2: roll
+                    let chunk: F32Vector4 = player.chr_ins.chunk_position;
+                    let block_origin: i32 = player.chr_ins.block_origin.into();
+
+                    let delta_x: f32 = pos.0 - chunk.0;
+                    let delta_y: f32 = pos.1 - chunk.1;
+                    let delta_z: f32 = pos.2 - chunk.2;
+
+                    let frame = TelemetryV2 {
+                        timestamp_ms: now_ms,
+                        yaw: yaw,
+                        local_x: delta_x,
+                        local_y: delta_y,
+                        local_z: delta_z,
+                        block_origin: block_origin,
+                        chunk_x: chunk.0,
+                        chunk_y: chunk.1,
+                        chunk_z: chunk.2,
+                    };
+
+                    let bytes: &[u8] = unsafe {
+                        std::slice::from_raw_parts(
+                            &frame as *const TelemetryV2 as *const u8,
+                            TelemetryV2::SIZE,
+                        )
+                    };
+
+                    if let Ok(mut sock) = socket.lock() {
+                        sock.send(bytes);
+                    }
+                }
+            },
+            // Specify the task group in which physics calculations are already done.
+            CSTaskGroupIndex::ChrIns_PostPhysics,
+        );
+    });
+
+    // Signal that DllMain executed successfully
+    true
+}

@@ -1,1 +1,64 @@
-use std::{\n    io::Read,\n    net::{TcpListener, TcpStream},\n    sync::Mutex,\n    time::Duration,\n};\nuse telemetry::{TelemetrySocket, TelemetryV2};\n\nfn main() -> std::io::Result<()> {\n    let listener = TcpListener::bind("127.0.0.1:5555")?;\n    println!("Telemetry bridge listening on 127.0.0.1:5555");\n\n    let (mut lstream, addr) = listener.accept()?;\n    println!("Client connected from {:?}", addr);\n\n    let socket = std::sync::Arc::new(Mutex::new(TelemetrySocket::new()));\n    let socket_bg = socket.clone();\n\n    std::thread::spawn(move || {\n        loop {\n            // Attempt connect WITHOUT holding the lock\n            let new_stream = TcpStream::connect("127.0.0.1:5556").ok();\n\n            if let Some(stream) = new_stream {\n                let mut sock = socket_bg.lock().unwrap();\n                if sock.stream.is_none() {\n                    sock.set_stream(stream);\n                }\n            }\n\n            std::thread::sleep(Duration::from_secs(5));\n        }\n    });\n\n    let mut buf = [0u8; TelemetryV2::SIZE];\n\n    loop {\n        lstream.read_exact(&mut buf)?;\n\n        let frame: TelemetryV2 =\n            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV2) };\n\n        println!(\n            "t={} {} local=({:.2}, {:.2}, {:.2}) chunk=({:.2}, {:.2}, {:.2}) rot={:.2}",\n            frame.timestamp_ms,\n            frame.block_id_string(),\n            frame.local_x,\n            frame.local_y,\n            frame.local_z,\n            frame.chunk_x,\n            frame.chunk_y,\n            frame.chunk_z,\n            frame.yaw,\n        );\n\n        let bytes = unsafe {\n            std::slice::from_raw_parts(&frame as *const TelemetryV2 as *const u8, TelemetryV2::SIZE)\n        };\n\n        if let Ok(mut sock) = socket.lock() {\n            sock.send(bytes);\n        }\n    }\n}\n
+use std::{
+    io::Read,
+    net::{TcpListener, TcpStream},
+    sync::Mutex,
+    time::Duration,
+};
+use telemetry::{TelemetrySocket, TelemetryV2};
+
+fn main() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:5555")?;
+    println!("Telemetry bridge listening on 127.0.0.1:5555");
+
+    let (mut lstream, addr) = listener.accept()?;
+    println!("Client connected from {:?}", addr);
+
+    let socket = std::sync::Arc::new(Mutex::new(TelemetrySocket::new()));
+    let socket_bg = socket.clone();
+
+    std::thread::spawn(move || {
+        loop {
+            // Attempt connect WITHOUT holding the lock
+            let new_stream = TcpStream::connect("127.0.0.1:5556").ok();
+
+            if let Some(stream) = new_stream {
+                let mut sock = socket_bg.lock().unwrap();
+                if sock.stream.is_none() {
+                    sock.set_stream(stream);
+                }
+            }
+
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    });
+
+    let mut buf = [0u8; TelemetryV2::SIZE];
+
+    loop {
+        lstream.read_exact(&mut buf)?;
+
+        let frame: TelemetryV2 =
+            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV2) };
+
+        println!(
+            "t={} {} local=({:.2}, {:.2}, {:.2}) chunk=({:.2}, {:.2}, {:.2}) rot={:.2}",
+            frame.timestamp_ms,
+            frame.block_id_string(),
+            frame.local_x,
+            frame.local_y,
+            frame.local_z,
+            frame.chunk_x,
+            frame.chunk_y,
+            frame.chunk_z,
+            frame.yaw,
+        );
+
+        let bytes = unsafe {
+            std::slice::from_raw_parts(&frame as *const TelemetryV2 as *const u8, TelemetryV2::SIZE)
+        };
+
+        if let Ok(mut sock) = socket.lock() {
+            sock.send(bytes);
+        }
+    }
+}

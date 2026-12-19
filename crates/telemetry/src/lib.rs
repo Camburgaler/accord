@@ -1,1 +1,115 @@
-use std::io::Write;\nuse std::net::TcpStream;\n\npub struct TelemetrySocket {\n    pub stream: Option<TcpStream>,\n}\n\nimpl TelemetrySocket {\n    pub fn new() -> Self {\n        Self { stream: None }\n    }\n\n    pub fn set_stream(&mut self, stream: TcpStream) {\n        let _ = stream.set_nonblocking(true);\n        let _ = stream.set_nodelay(true);\n        self.stream = Some(stream);\n    }\n\n    pub fn clear(&mut self) {\n        self.stream = None;\n    }\n\n    pub fn send(&mut self, bytes: &[u8]) {\n        let Some(stream) = self.stream.as_mut() else {\n            return;\n        };\n\n        match stream.write(bytes) {\n            Ok(_) => {}\n            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}\n            Err(_) => {\n                self.stream = None;\n            }\n        }\n    }\n}\n\n#[repr(C)]\n#[derive(Debug, Copy, Clone)]\npub struct TelemetryV1 {\n    pub timestamp_ms: u64,\n    pub yaw: f32, // direction the player is facing in radians\n    pub x: f32,   // horizontal map space\n    pub y: f32,   // vertical 3D space\n    pub z: f32,   // vertical map space\n}\n\nimpl TelemetryV1 {\n    pub const SIZE: usize = std::mem::size_of::<TelemetryV1>();\n}\n\n/// Telemetry frame, version 2.\n///\n/// Sends everything needed to rebuild a stable world position on the other\n/// side of the wire: the player's current map cell, their position relative\n/// to that cell's chunk anchor, and the anchor itself. The world position is\n/// reconstructed as (see the coordinate system docs in the README):\n///\n///     world_x = grid_x * 256 + 128 + local_x\n///     world_z = grid_z * 256 + 128 + local_z\n///\n/// where grid_x and grid_z are the second and third digits of the overworld\n/// cell id (m60_grid_x_grid_z_index).\n#[repr(C)]\n#[derive(Debug, Copy, Clone)]\npub struct TelemetryV2 {\n    pub timestamp_ms: u64,\n    pub yaw: f32, // direction the player is facing in radians\n    // Position relative to the current map chunk anchor, i.e. physics\n    // position minus ChrIns::chunk_position. These are the values\n    // TelemetryV1 sent as x/y/z.\n    pub local_x: f32,\n    pub local_y: f32,\n    pub local_z: f32,\n    // ChrIns::block_origin packed the way the game packs a BlockId:\n    // area << 24 | block << 16 | region << 8 | index. For overworld cells\n    // (m60_xx_yy_zz) the block digit is the map grid x and the region digit\n    // is the map grid z.\n    pub block_origin: i32,\n    // ChrIns::chunk_position: the anchor of the current map chunk in global\n    // map chunk coordinates.\n    pub chunk_x: f32,\n    pub chunk_y: f32,\n    pub chunk_z: f32,\n}\n\nimpl TelemetryV2 {\n    pub const SIZE: usize = std::mem::size_of::<TelemetryV2>();\n\n    /// The area digit of the map cell id (60: Lands Between overworld).\n    pub fn area(&self) -> u8 {\n        ((self.block_origin >> 24) & 0xFF) as u8\n    }\n\n    /// The map grid x digit of an overworld cell id (m60_xx_yy_zz).\n    pub fn grid_x(&self) -> u8 {\n        ((self.block_origin >> 16) & 0xFF) as u8\n    }\n\n    /// The map grid z digit of an overworld cell id (m60_xx_yy_zz).\n    pub fn grid_z(&self) -> u8 {\n        ((self.block_origin >> 8) & 0xFF) as u8\n    }\n\n    /// The full map cell id as a human readable string, e.g. "m60_51_45_00".\n    pub fn block_id_string(&self) -> String {\n        format!(\n            "m{:02}_{:02}_{:02}_{:02}",\n            self.area(),\n            self.grid_x(),\n            self.grid_z(),\n            self.block_origin & 0xFF\n        )\n    }\n}\n
+use std::io::Write;
+use std::net::TcpStream;
+
+pub struct TelemetrySocket {
+    pub stream: Option<TcpStream>,
+}
+
+impl TelemetrySocket {
+    pub fn new() -> Self {
+        Self { stream: None }
+    }
+
+    pub fn set_stream(&mut self, stream: TcpStream) {
+        let _ = stream.set_nonblocking(true);
+        let _ = stream.set_nodelay(true);
+        self.stream = Some(stream);
+    }
+
+    pub fn clear(&mut self) {
+        self.stream = None;
+    }
+
+    pub fn send(&mut self, bytes: &[u8]) {
+        let Some(stream) = self.stream.as_mut() else {
+            return;
+        };
+
+        match stream.write(bytes) {
+            Ok(_) => {}
+            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => {
+                self.stream = None;
+            }
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct TelemetryV1 {
+    pub timestamp_ms: u64,
+    pub yaw: f32, // direction the player is facing in radians
+    pub x: f32,   // horizontal map space
+    pub y: f32,   // vertical 3D space
+    pub z: f32,   // vertical map space
+}
+
+impl TelemetryV1 {
+    pub const SIZE: usize = std::mem::size_of::<TelemetryV1>();
+}
+
+/// Telemetry frame, version 2.
+///
+/// Sends everything needed to rebuild a stable world position on the other
+/// side of the wire: the player's current map cell, their position relative
+/// to that cell's chunk anchor, and the anchor itself. The world position is
+/// reconstructed as (see the coordinate system docs in the README):
+///
+///     world_x = grid_x * 256 + 128 + local_x
+///     world_z = grid_z * 256 + 128 + local_z
+///
+/// where grid_x and grid_z are the second and third digits of the overworld
+/// cell id (m60_grid_x_grid_z_index).
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct TelemetryV2 {
+    pub timestamp_ms: u64,
+    pub yaw: f32, // direction the player is facing in radians
+    // Position relative to the current map chunk anchor, i.e. physics
+    // position minus ChrIns::chunk_position. These are the values
+    // TelemetryV1 sent as x/y/z.
+    pub local_x: f32,
+    pub local_y: f32,
+    pub local_z: f32,
+    // ChrIns::block_origin packed the way the game packs a BlockId:
+    // area << 24 | block << 16 | region << 8 | index. For overworld cells
+    // (m60_xx_yy_zz) the block digit is the map grid x and the region digit
+    // is the map grid z.
+    pub block_origin: i32,
+    // ChrIns::chunk_position: the anchor of the current map chunk in global
+    // map chunk coordinates.
+    pub chunk_x: f32,
+    pub chunk_y: f32,
+    pub chunk_z: f32,
+}
+
+impl TelemetryV2 {
+    pub const SIZE: usize = std::mem::size_of::<TelemetryV2>();
+
+    /// The area digit of the map cell id (60: Lands Between overworld).
+    pub fn area(&self) -> u8 {
+        ((self.block_origin >> 24) & 0xFF) as u8
+    }
+
+    /// The map grid x digit of an overworld cell id (m60_xx_yy_zz).
+    pub fn grid_x(&self) -> u8 {
+        ((self.block_origin >> 16) & 0xFF) as u8
+    }
+
+    /// The map grid z digit of an overworld cell id (m60_xx_yy_zz).
+    pub fn grid_z(&self) -> u8 {
+        ((self.block_origin >> 8) & 0xFF) as u8
+    }
+
+    /// The full map cell id as a human readable string, e.g. "m60_51_45_00".
+    pub fn block_id_string(&self) -> String {
+        format!(
+            "m{:02}_{:02}_{:02}_{:02}",
+            self.area(),
+            self.grid_x(),
+            self.grid_z(),
+            self.block_origin & 0xFF
+        )
+    }
+}
