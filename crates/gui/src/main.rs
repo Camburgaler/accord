@@ -100,7 +100,9 @@ impl App for GuiApp {
                             ));
                         }
                     }
-                    None => ui.label("Waiting for telemetry…"),
+                    None => {
+                        ui.label("Waiting for telemetry…");
+                    }
                 }
             });
         }
