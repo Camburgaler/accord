@@ -13,7 +13,7 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use telemetry::{TelemetrySocket, TelemetryV1};
+use telemetry::{TelemetrySocket, TelemetryV2};
 
 #[unsafe(no_mangle)]
 /// # Safety
@@ -84,27 +84,34 @@ pub unsafe extern "C" fn DllMain(_hmodule: usize, reason: u32) -> bool {
                     let physics: &OwnedPtr<CSChrPhysicsModule> =
                         &player.chr_ins.module_container.physics;
 
-                    // Send position and direction.
+                    // Send position and direction, plus the pieces needed to
+                    // rebuild a stable world position on the other end: the
+                    // current map cell and the anchor of its map chunk.
                     let pos: HavokPosition = physics.position;
                     let yaw: f32 = physics.orientation.to_euler_angles().1; // 0: pitch, 1: yaw, 2: roll
                     let chunk: F32Vector4 = player.chr_ins.chunk_position;
+                    let block_origin: i32 = player.chr_ins.block_origin.into();
 
                     let delta_x: f32 = pos.0 - chunk.0;
                     let delta_y: f32 = pos.1 - chunk.1;
                     let delta_z: f32 = pos.2 - chunk.2;
 
-                    let frame = TelemetryV1 {
+                    let frame = TelemetryV2 {
                         timestamp_ms: now_ms,
                         yaw: yaw,
-                        x: delta_x,
-                        y: delta_y,
-                        z: delta_z,
+                        local_x: delta_x,
+                        local_y: delta_y,
+                        local_z: delta_z,
+                        block_origin: block_origin,
+                        chunk_x: chunk.0,
+                        chunk_y: chunk.1,
+                        chunk_z: chunk.2,
                     };
 
                     let bytes: &[u8] = unsafe {
                         std::slice::from_raw_parts(
-                            &frame as *const TelemetryV1 as *const u8,
-                            TelemetryV1::SIZE,
+                            &frame as *const TelemetryV2 as *const u8,
+                            TelemetryV2::SIZE,
                         )
                     };
 

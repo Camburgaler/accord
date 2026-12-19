@@ -4,7 +4,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use telemetry::{TelemetrySocket, TelemetryV1};
+use telemetry::{TelemetrySocket, TelemetryV2};
 
 fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:5555")?;
@@ -32,21 +32,29 @@ fn main() -> std::io::Result<()> {
         }
     });
 
-    let mut buf = [0u8; TelemetryV1::SIZE];
+    let mut buf = [0u8; TelemetryV2::SIZE];
 
     loop {
         lstream.read_exact(&mut buf)?;
 
-        let frame: TelemetryV1 =
-            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV1) };
+        let frame: TelemetryV2 =
+            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV2) };
 
         println!(
-            "t={} pos=({:.2}, {:.2}, {:.2}) rot={:.2}",
-            frame.timestamp_ms, frame.x, frame.y, frame.z, frame.yaw,
+            "t={} {} local=({:.2}, {:.2}, {:.2}) chunk=({:.2}, {:.2}, {:.2}) rot={:.2}",
+            frame.timestamp_ms,
+            frame.block_id_string(),
+            frame.local_x,
+            frame.local_y,
+            frame.local_z,
+            frame.chunk_x,
+            frame.chunk_y,
+            frame.chunk_z,
+            frame.yaw,
         );
 
         let bytes = unsafe {
-            std::slice::from_raw_parts(&frame as *const TelemetryV1 as *const u8, TelemetryV1::SIZE)
+            std::slice::from_raw_parts(&frame as *const TelemetryV2 as *const u8, TelemetryV2::SIZE)
         };
 
         if let Ok(mut sock) = socket.lock() {
