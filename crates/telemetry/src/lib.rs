@@ -56,8 +56,10 @@ impl TelemetryV1 {
 /// to that cell's chunk anchor, and the anchor itself. The world position is
 /// reconstructed as (see the coordinate system docs in the README):
 ///
-///     world_x = grid_x * 256 + 128 + local_x
-///     world_z = grid_z * 256 + 128 + local_z
+/// ```text
+/// world_x = grid_x * 256 + 128 + local_x
+/// world_z = grid_z * 256 + 128 + local_z
+/// ```
 ///
 /// where grid_x and grid_z are the second and third digits of the overworld
 /// cell id (m60_grid_x_grid_z_index).
