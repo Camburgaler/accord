@@ -1,1 +1,17 @@
-name: CI\n\non:\n  push:\n    branches: [master]\n  pull_request:\n\njobs:\n  build:\n    runs-on: windows-latest\n    steps:\n      - uses: actions/checkout@v4\n      - uses: dtolnay/rust-toolchain@stable\n      - uses: Swatinem/rust-cache@v2\n      - name: Check\n        run: cargo check --workspace --locked\n      - name: Tests\n        run: cargo test --workspace --locked\n
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --locked
+      - name: Tests
+        run: cargo test --workspace --locked
