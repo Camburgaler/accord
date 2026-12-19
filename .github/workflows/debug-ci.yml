@@ -11,8 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Check
-        run: cargo check --workspace --locked 2>&1 | tail -n 200 > check_output.txt
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --workspace --locked 2>&1 | tail -n 250 > test_output.txt
         shell: bash
         continue-on-error: true
       - name: Comment
@@ -20,10 +21,10 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const output = fs.readFileSync('check_output.txt', 'utf8');
+            const output = fs.readFileSync('test_output.txt', 'utf8');
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: 2,
-              body: 'cargo check output (tail):\n```\n' + output + '\n```'
+              body: 'cargo test output (tail):\n```\n' + output + '\n```'
             });
