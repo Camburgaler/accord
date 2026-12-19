@@ -1,56 +1,80 @@
-use std::{
-    io::Read,
-    net::{TcpListener, TcpStream},
-    sync::Mutex,
-    time::Duration,
-};
-use telemetry::{TelemetrySocket, TelemetryV1};
+//! Bridge: relays telemetry frames from the game (port 5555) to tools (port 5556).
 
-fn main() -> std::io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:5555")?;
-    println!("Telemetry bridge listening on 127.0.0.1:5555");
+use std::io::{ErrorKind, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
 
-    let (mut lstream, addr) = listener.accept()?;
-    println!("Client connected from {:?}", addr);
+use telemetry::TelemetryV2;
 
-    let socket = std::sync::Arc::new(Mutex::new(TelemetrySocket::new()));
-    let socket_bg = socket.clone();
+fn main() {
+    // The injected DLL connects here.
+    let dll_listener = TcpListener::bind(("127.0.0.1", 5555)).expect("bind 5555");
 
-    std::thread::spawn(move || {
-        loop {
-            // Attempt connect WITHOUT holding the lock
-            let new_stream = TcpStream::connect("127.0.0.1:5556").ok();
+    // Tools (e.g. the map GUI) connect here.
+    let tool_listener = TcpListener::bind(("127.0.0.1", 5556)).expect("bind 5556");
 
-            if let Some(stream) = new_stream {
-                let mut sock = socket_bg.lock().unwrap();
-                if sock.stream.is_none() {
-                    sock.set_stream(stream);
+    // Accept tool connections in the background; the latest one wins.
+    let mut tool_stream: Option<TcpStream> = None;
+    {
+        let listener = tool_listener;
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                match stream {
+                    Ok(stream) => {
+                        stream.set_nodelay(true).ok();
+                        *LATEST_TOOL.lock().unwrap() = Some(stream);
+                    }
+                    Err(_) => continue,
                 }
             }
+        });
+    }
 
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    });
-
-    let mut buf = [0u8; TelemetryV1::SIZE];
-
-    loop {
-        lstream.read_exact(&mut buf)?;
-
-        let frame: TelemetryV1 =
-            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV1) };
-
-        println!(
-            "t={} pos=({:.2}, {:.2}, {:.2}) rot={:.2}",
-            frame.timestamp_ms, frame.x, frame.y, frame.z, frame.yaw,
-        );
-
-        let bytes = unsafe {
-            std::slice::from_raw_parts(&frame as *const TelemetryV1 as *const u8, TelemetryV1::SIZE)
+    for dll in dll_listener.incoming() {
+        let mut dll = match dll {
+            Ok(dll) => dll,
+            Err(_) => continue,
         };
+        dll.set_nodelay(true).ok();
+        println!("dll connected");
 
-        if let Ok(mut sock) = socket.lock() {
-            sock.send(bytes);
+        loop {
+            match dll.read_exact(&mut [0u8; TelemetryV2::SIZE]) {
+                Ok(()) => {
+                    // Decode the fixed-size frame for logging.
+                    let mut bytes = [0u8; TelemetryV2::SIZE];
+                    dll.peek(&mut bytes).ok();
+                    if let Some(frame) = decode(&bytes) {
+                        println!(
+                            "t={} {} local=({:.1}, {:.1}, {:.1}) chunk=({:.1}, {:.1}, {:.1}) rot={:.2}",
+                            frame.timestamp_ms,
+                            frame.block_id_string(),
+                            frame.local_x,
+                            frame.local_y,
+                            frame.local_z,
+                            frame.chunk_x,
+                            frame.chunk_y,
+                            frame.chunk_z,
+                            frame.yaw,
+                        );
+                    }
+                }
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => {
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                Err(_) => {
+                    println!("dll disconnected");
+                    break;
+                }
+            }
         }
     }
 }
+
+fn decode(bytes: &[u8; TelemetryV2::SIZE]) -> Option<TelemetryV2> {
+    Some(unsafe { std::ptr::read(bytes.as_ptr() as *const TelemetryV2) })
+}
+
+static LATEST_TOOL: std::sync::Mutex<Option<TcpStream>> = std::sync::Mutex::new(None);
