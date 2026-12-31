@@ -115,3 +115,127 @@ impl TelemetryV2 {
         )
     }
 }
+
+pub const TELEMETRY_MAGIC: u32 = u32::from_le_bytes(*b"ACD3");
+pub const TELEMETRY_VERSION: u32 = 3;
+
+/// Telemetry frame, version 3.
+///
+/// Retains the V2 world-position fields and adds the game's own map-screen
+/// position. `map_valid` is 1 only when the map structure passed sanity checks.
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct TelemetryV3 {
+    pub magic: u32,
+    pub version: u32,
+    pub timestamp_ms: u64,
+    pub yaw: f32,
+    pub local_x: f32,
+    pub local_y: f32,
+    pub local_z: f32,
+    pub block_origin: i32,
+    pub chunk_x: f32,
+    pub chunk_y: f32,
+    pub chunk_z: f32,
+    pub map_x: f32,
+    pub map_y: f32,
+    pub map_angle_deg: f32,
+    pub map_id: i32,
+    pub underground: i32,
+    pub map_valid: u32,
+}
+
+impl TelemetryV3 {
+    pub const SIZE: usize = std::mem::size_of::<TelemetryV3>();
+
+    pub fn has_valid_header(&self) -> bool {
+        self.magic == TELEMETRY_MAGIC && self.version == TELEMETRY_VERSION
+    }
+
+    pub fn area(&self) -> u8 {
+        ((self.block_origin >> 24) & 0xFF) as u8
+    }
+
+    pub fn grid_x(&self) -> u8 {
+        ((self.block_origin >> 16) & 0xFF) as u8
+    }
+
+    pub fn grid_z(&self) -> u8 {
+        ((self.block_origin >> 8) & 0xFF) as u8
+    }
+
+    pub fn block_id_string(&self) -> String {
+        format!(
+            "m{:02}_{:02}_{:02}_{:02}",
+            self.area(),
+            self.grid_x(),
+            self.grid_z(),
+            self.block_origin & 0xFF
+        )
+    }
+
+    pub fn map_master(&self) -> Option<&'static str> {
+        if self.map_valid != 1 {
+            return None;
+        }
+        match (self.map_id, self.underground & 1) {
+            (0, 0) => Some("M00"),
+            (0, 1) => Some("M01"),
+            (10, 0) => Some("M10"),
+            (10, 1) => Some("M11"),
+            _ => None,
+        }
+    }
+}
+
+impl Default for TelemetryV3 {
+    fn default() -> Self {
+        Self {
+            magic: TELEMETRY_MAGIC,
+            version: TELEMETRY_VERSION,
+            timestamp_ms: 0,
+            yaw: 0.0,
+            local_x: 0.0,
+            local_y: 0.0,
+            local_z: 0.0,
+            block_origin: 0,
+            chunk_x: 0.0,
+            chunk_y: 0.0,
+            chunk_z: 0.0,
+            map_x: 0.0,
+            map_y: 0.0,
+            map_angle_deg: 0.0,
+            map_id: -1,
+            underground: 0,
+            map_valid: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v3_layout_and_header_are_stable() {
+        assert_eq!(TelemetryV2::SIZE, 40);
+        assert_eq!(TelemetryV3::SIZE, 72);
+        assert!(TelemetryV3::default().has_valid_header());
+    }
+
+    #[test]
+    fn map_master_uses_map_id_and_underground_flag() {
+        let mut frame = TelemetryV3::default();
+        assert_eq!(frame.map_master(), None);
+
+        frame.map_valid = 1;
+        frame.map_id = 0;
+        assert_eq!(frame.map_master(), Some("M00"));
+        frame.underground = 1;
+        assert_eq!(frame.map_master(), Some("M01"));
+        frame.map_id = 10;
+        assert_eq!(frame.map_master(), Some("M11"));
+        frame.underground = 0;
+        assert_eq!(frame.map_master(), Some("M10"));
+    }
+}

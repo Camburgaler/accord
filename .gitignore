@@ -19,3 +19,6 @@ target/
 # Added by cargo
 
 /target
+
+# Local map assets extracted from the user's game installation
+.map-assets/
