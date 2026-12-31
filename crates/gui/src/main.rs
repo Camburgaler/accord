@@ -78,9 +78,56 @@ impl DisplayMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Camera {
+    center: egui::Vec2,
+    following: bool,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            center: egui::vec2(0.0, 0.0),
+            following: true,
+        }
+    }
+}
+
+impl Camera {
+    fn pan(&mut self, drag_delta: egui::Vec2, zoom: f32) {
+        self.center -= drag_delta / zoom;
+        self.following = false;
+    }
+
+    fn snap_to(&mut self, player_px: egui::Vec2) {
+        self.center = player_px;
+        self.following = true;
+    }
+
+    fn update(&mut self, player_px: egui::Vec2) {
+        if self.following {
+            self.center = player_px;
+        }
+    }
+
+    fn map_draw_pos(&self, screen_center: egui::Pos2, zoom: f32) -> egui::Pos2 {
+        screen_center - self.center * zoom
+    }
+
+    fn player_screen_pos(
+        &self,
+        screen_center: egui::Pos2,
+        player_px: egui::Vec2,
+        zoom: f32,
+    ) -> egui::Pos2 {
+        screen_center + (player_px - self.center) * zoom
+    }
+}
+
 struct GuiApp {
     latest: Arc<Mutex<Option<TelemetryV3>>>,
     maps: MapTextures,
+    camera: Camera,
     zoom: f32,
     show_debug: bool,
     display_mode: DisplayMode,
@@ -196,6 +243,16 @@ impl App for GuiApp {
                     PositionSource::GameMap => "game map pixel",
                     PositionSource::WorldFallback => "world fallback (unverified)",
                 };
+                ui.horizontal(|ui| {
+                    if ui.button("Snap to player").clicked() {
+                        self.camera.snap_to(player_px);
+                    }
+                    ui.label(if self.camera.following {
+                        "Following player"
+                    } else {
+                        "Free pan"
+                    });
+                });
                 ui.label(format!(
                     "Map layer: {active_master}  Position source: {source_label}"
                 ));
@@ -206,7 +263,20 @@ impl App for GuiApp {
 
                 let panel_rect: egui::Rect = ui.max_rect();
                 let screen_center: egui::Pos2 = panel_rect.center();
-                let map_draw_pos: egui::Pos2 = screen_center - player_px * self.zoom;
+                let map_response = ui.interact(
+                    panel_rect,
+                    egui::Id::new("map_pan"),
+                    egui::Sense::click_and_drag(),
+                );
+                if map_response.dragged() {
+                    self.camera.pan(map_response.drag_delta(), self.zoom);
+                }
+                self.camera.update(player_px);
+
+                let map_draw_pos = self.camera.map_draw_pos(screen_center, self.zoom);
+                let marker_screen_pos =
+                    self.camera
+                        .player_screen_pos(screen_center, player_px, self.zoom);
                 let map_size: egui::Vec2 = egui::vec2(MASTER_PX, MASTER_PX) * self.zoom;
                 let map_texture = self
                     .maps
@@ -227,9 +297,9 @@ impl App for GuiApp {
 
                 let size: f32 = 8.0;
                 let points: [egui::Pos2; 3] = [
-                    screen_center + dir * size,
-                    screen_center + egui::vec2(-dir.y, dir.x) * size * 0.6,
-                    screen_center + egui::vec2(dir.y, -dir.x) * size * 0.6,
+                    marker_screen_pos + dir * size,
+                    marker_screen_pos + egui::vec2(-dir.y, dir.x) * size * 0.6,
+                    marker_screen_pos + egui::vec2(dir.y, -dir.x) * size * 0.6,
                 ];
 
                 ui.painter().add(egui::Shape::convex_polygon(
@@ -302,6 +372,7 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(GuiApp {
                 latest,
                 maps,
+                camera: Camera::default(),
                 zoom: 1.0,
                 show_debug: false,
                 display_mode: DisplayMode::default(),
@@ -533,5 +604,61 @@ mod tests {
                 PositionSource::WorldFallback
             );
         }
+    }
+
+    #[test]
+    fn camera_follows_player_until_dragged() {
+        let mut camera = Camera::default();
+        let player = egui::vec2(100.0, 200.0);
+        camera.update(player);
+        assert!(camera.following);
+        assert_eq!(camera.center, player);
+
+        camera.pan(egui::vec2(20.0, -10.0), 2.0);
+        assert!(!camera.following);
+        assert_eq!(camera.center, egui::vec2(90.0, 205.0));
+
+        camera.update(egui::vec2(500.0, 500.0));
+        assert_eq!(camera.center, egui::vec2(90.0, 205.0));
+    }
+
+    #[test]
+    fn drag_moves_map_and_marker_by_the_same_screen_delta() {
+        let mut camera = Camera::default();
+        let player = egui::vec2(1000.0, 1200.0);
+        let screen_center = egui::pos2(400.0, 300.0);
+        let zoom = 2.0;
+        let drag = egui::vec2(100.0, 50.0);
+        camera.snap_to(player);
+
+        let map_before = camera.map_draw_pos(screen_center, zoom);
+        let marker_before = camera.player_screen_pos(screen_center, player, zoom);
+        camera.pan(drag, zoom);
+        let map_after = camera.map_draw_pos(screen_center, zoom);
+        let marker_after = camera.player_screen_pos(screen_center, player, zoom);
+
+        assert_eq!(map_after - map_before, drag);
+        assert_eq!(marker_after - marker_before, drag);
+    }
+
+    #[test]
+    fn snap_to_player_restores_follow_and_centers_marker() {
+        let mut camera = Camera::default();
+        let player = egui::vec2(3699.2, 7350.1);
+        let screen_center = egui::pos2(400.0, 300.0);
+        camera.update(player);
+        camera.pan(egui::vec2(200.0, 100.0), 1.0);
+        assert!(!camera.following);
+
+        camera.snap_to(player);
+        assert!(camera.following);
+        assert_eq!(camera.center, player);
+        assert_eq!(
+            camera.player_screen_pos(screen_center, player, 1.0),
+            screen_center
+        );
+
+        camera.update(egui::vec2(3700.2, 7351.1));
+        assert_eq!(camera.center, egui::vec2(3700.2, 7351.1));
     }
 }
