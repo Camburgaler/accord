@@ -124,6 +124,16 @@ impl Camera {
     }
 }
 
+fn map_viewport(ui: &mut egui::Ui) -> (egui::Rect, egui::Response) {
+    let rect = ui.available_rect_before_wrap();
+    let response = ui.interact(
+        rect,
+        egui::Id::new("map_pan"),
+        egui::Sense::click_and_drag(),
+    );
+    (rect, response)
+}
+
 struct GuiApp {
     latest: Arc<Mutex<Option<TelemetryV3>>>,
     maps: MapTextures,
@@ -133,14 +143,21 @@ struct GuiApp {
     display_mode: DisplayMode,
 }
 
-impl App for GuiApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut Frame) {
+impl GuiApp {
+    fn handle_hotkeys(&mut self, ctx: &egui::Context) -> bool {
         if ctx.input(|i| i.key_pressed(egui::Key::D)) {
             self.show_debug = !self.show_debug;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::M)) {
             self.display_mode = self.display_mode.next();
         }
+        ctx.input(|i| i.key_pressed(egui::Key::F))
+    }
+}
+
+impl App for GuiApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut Frame) {
+        let snap_to_player = self.handle_hotkeys(ctx);
 
         if self.show_debug {
             egui::TopBottomPanel::top("debug").show(ctx, |ui: &mut egui::Ui| {
@@ -243,10 +260,9 @@ impl App for GuiApp {
                     PositionSource::GameMap => "game map pixel",
                     PositionSource::WorldFallback => "world fallback (unverified)",
                 };
+                let mut snap_button_clicked = false;
                 ui.horizontal(|ui| {
-                    if ui.button("Snap to player").clicked() {
-                        self.camera.snap_to(player_px);
-                    }
+                    snap_button_clicked = ui.button("Snap to player (F)").clicked();
                     ui.label(if self.camera.following {
                         "Following player"
                     } else {
@@ -261,15 +277,13 @@ impl App for GuiApp {
                     self.display_mode.label()
                 ));
 
-                let panel_rect: egui::Rect = ui.max_rect();
-                let screen_center: egui::Pos2 = panel_rect.center();
-                let map_response = ui.interact(
-                    panel_rect,
-                    egui::Id::new("map_pan"),
-                    egui::Sense::click_and_drag(),
-                );
+                let (map_rect, map_response) = map_viewport(ui);
+                let screen_center: egui::Pos2 = map_rect.center();
                 if map_response.dragged() {
                     self.camera.pan(map_response.drag_delta(), self.zoom);
+                }
+                if snap_to_player || snap_button_clicked {
+                    self.camera.snap_to(player_px);
                 }
                 self.camera.update(player_px);
 
@@ -522,6 +536,110 @@ mod tests {
         assert_eq!(mode, DisplayMode::AlwaysUnderground);
         mode = mode.next();
         assert_eq!(mode, DisplayMode::Automatic);
+    }
+
+    #[test]
+    fn f_key_requests_snap_to_player() {
+        let ctx = egui::Context::default();
+        let mut app = GuiApp {
+            latest: Arc::new(Mutex::new(None)),
+            maps: HashMap::new(),
+            camera: Camera::default(),
+            zoom: 1.0,
+            show_debug: false,
+            display_mode: DisplayMode::default(),
+        };
+        let mut snap_requested = false;
+
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::F,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::default(),
+                }],
+                ..Default::default()
+            },
+            |ctx| {
+                snap_requested = app.handle_hotkeys(ctx);
+            },
+        );
+
+        assert!(snap_requested);
+    }
+
+    #[test]
+    fn map_drag_surface_does_not_steal_snap_button_clicks() {
+        fn run_ui(
+            ctx: &egui::Context,
+            button_rect: &mut egui::Rect,
+            map_rect: &mut egui::Rect,
+            button_clicked: &mut bool,
+        ) {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.heading("Elden Ring Telemetry");
+                ui.horizontal(|ui| {
+                    let response = ui.button("Snap to player (F)");
+                    *button_rect = response.rect;
+                    *button_clicked |= response.clicked();
+                    ui.label("Free pan");
+                });
+                ui.label("Map layer: M00");
+                ui.label("Display mode: automatic (M to cycle)");
+                let (rect, _) = map_viewport(ui);
+                *map_rect = rect;
+            });
+        }
+
+        let ctx = egui::Context::default();
+        let mut button_rect = egui::Rect::NOTHING;
+        let mut map_rect = egui::Rect::NOTHING;
+        let mut button_clicked = false;
+        let input = |events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(0.0, 0.0),
+                egui::vec2(800.0, 600.0),
+            )),
+            events,
+            ..Default::default()
+        };
+
+        let _ = ctx.run(input(Vec::new()), |ctx| {
+            run_ui(ctx, &mut button_rect, &mut map_rect, &mut button_clicked);
+        });
+        assert!(button_rect.is_positive());
+        assert!(!map_rect.contains(button_rect.center()));
+
+        let click_pos = button_rect.center();
+        let _ = ctx.run(
+            input(vec![
+                egui::Event::PointerMoved(click_pos),
+                egui::Event::PointerButton {
+                    pos: click_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::default(),
+                },
+            ]),
+            |ctx| {
+                run_ui(ctx, &mut button_rect, &mut map_rect, &mut button_clicked);
+            },
+        );
+        let _ = ctx.run(
+            input(vec![egui::Event::PointerButton {
+                pos: click_pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::default(),
+            }]),
+            |ctx| {
+                run_ui(ctx, &mut button_rect, &mut map_rect, &mut button_clicked);
+            },
+        );
+
+        assert!(button_clicked);
     }
 
     #[test]
