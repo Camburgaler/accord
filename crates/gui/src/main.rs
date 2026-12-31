@@ -52,17 +52,47 @@ enum PositionSource {
     WorldFallback,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DisplayMode {
+    #[default]
+    Automatic,
+    AlwaysOverworld,
+    AlwaysUnderground,
+}
+
+impl DisplayMode {
+    fn next(self) -> Self {
+        match self {
+            Self::Automatic => Self::AlwaysOverworld,
+            Self::AlwaysOverworld => Self::AlwaysUnderground,
+            Self::AlwaysUnderground => Self::Automatic,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "automatic",
+            Self::AlwaysOverworld => "always overworld",
+            Self::AlwaysUnderground => "always underground",
+        }
+    }
+}
+
 struct GuiApp {
     latest: Arc<Mutex<Option<TelemetryV3>>>,
     maps: MapTextures,
     zoom: f32,
     show_debug: bool,
+    display_mode: DisplayMode,
 }
 
 impl App for GuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut Frame) {
         if ctx.input(|i| i.key_pressed(egui::Key::D)) {
             self.show_debug = !self.show_debug;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::M)) {
+            self.display_mode = self.display_mode.next();
         }
 
         if self.show_debug {
@@ -72,7 +102,13 @@ impl App for GuiApp {
                     Some(frame) => {
                         let (world_x, world_z) = frame_to_world(frame);
                         let world_map_px = world_to_master_px(world_x, world_z);
-                        let (selected_px, source) = frame_to_master_px(frame);
+                        let (selected_px, source) =
+                            frame_to_master_px(frame, self.display_mode);
+                        let active_master = selected_master(frame, self.display_mode);
+                        ui.label(format!(
+                            "display mode {} -> active layer {active_master} (M to cycle)",
+                            self.display_mode.label()
+                        ));
                         ui.label(format!(
                             "cell {}  grid ({}, {})  local ({:.1}, {:.1}, {:.1})",
                             frame.block_id_string(),
@@ -100,13 +136,25 @@ impl App for GuiApp {
                                     frame.map_x,
                                     frame.map_y,
                                     frame.map_angle_deg,
-                                    frame.underground,
+                                    frame.underground & 1,
                                     source,
                                 ));
                                 if !NATIVE_MASTERS.contains(&master) {
                                     ui.label(format!(
                                         "native {master} artwork is not loaded; world fallback is unverified"
                                     ));
+                                }
+                                if source == PositionSource::GameMap && active_master != master {
+                                    ui.label(format!(
+                                        "forced layer {active_master} reuses shared base-game pixels from {master}"
+                                    ));
+                                }
+                                if self.display_mode != DisplayMode::Automatic
+                                    && !matches!(master, "M00" | "M01")
+                                {
+                                    ui.label(
+                                        "forced base-game layers cannot reuse DLC pixels; fallback is unverified",
+                                    );
                                 }
                             }
                             None => {
@@ -142,17 +190,18 @@ impl App for GuiApp {
             ui.heading("Elden Ring Telemetry");
 
             if let Some(frame) = self.latest.lock().unwrap().as_ref() {
-                let (player_px, source) = frame_to_master_px(frame);
-                let active_master = frame
-                    .map_master()
-                    .filter(|master| NATIVE_MASTERS.contains(master));
+                let (player_px, source) = frame_to_master_px(frame, self.display_mode);
+                let active_master = selected_master(frame, self.display_mode);
                 let source_label = match source {
                     PositionSource::GameMap => "game map pixel",
                     PositionSource::WorldFallback => "world fallback (unverified)",
                 };
                 ui.label(format!(
-                    "Map layer: {}  Position source: {source_label}",
-                    active_master.unwrap_or("M00 (fallback artwork)")
+                    "Map layer: {active_master}  Position source: {source_label}"
+                ));
+                ui.label(format!(
+                    "Display mode: {} (M to cycle)",
+                    self.display_mode.label()
                 ));
 
                 let panel_rect: egui::Rect = ui.max_rect();
@@ -161,7 +210,7 @@ impl App for GuiApp {
                 let map_size: egui::Vec2 = egui::vec2(MASTER_PX, MASTER_PX) * self.zoom;
                 let map_texture = self
                     .maps
-                    .get(active_master.unwrap_or("M00"))
+                    .get(active_master)
                     .expect("native map texture missing");
 
                 ui.allocate_ui(ui.available_size(), |ui| {
@@ -173,7 +222,7 @@ impl App for GuiApp {
                     );
                 });
 
-                let angle = frame_to_direction(frame);
+                let angle = frame_to_direction(frame, source);
                 let dir: egui::Vec2 = egui::vec2(angle.cos(), angle.sin());
 
                 let size: f32 = 8.0;
@@ -255,6 +304,7 @@ fn main() -> eframe::Result<()> {
                 maps,
                 zoom: 1.0,
                 show_debug: false,
+                display_mode: DisplayMode::default(),
             }))
         }),
     )
@@ -329,18 +379,34 @@ fn world_to_master_px(world_x: f32, world_z: f32) -> egui::Vec2 {
     egui::vec2(world_x + MASTER_OFFSET_X, MASTER_OFFSET_Y - world_z)
 }
 
-fn has_native_game_map(frame: &TelemetryV3) -> bool {
-    frame
-        .map_master()
-        .is_some_and(|master| NATIVE_MASTERS.contains(&master))
+fn selected_master(frame: &TelemetryV3, mode: DisplayMode) -> &'static str {
+    match mode {
+        DisplayMode::Automatic => frame
+            .map_master()
+            .filter(|master| NATIVE_MASTERS.contains(master))
+            .unwrap_or("M00"),
+        DisplayMode::AlwaysOverworld => "M00",
+        DisplayMode::AlwaysUnderground => "M01",
+    }
 }
 
-fn frame_to_master_px(frame: &TelemetryV3) -> (egui::Vec2, PositionSource) {
-    if has_native_game_map(frame) {
-        return (
-            egui::vec2(frame.map_x, frame.map_y),
-            PositionSource::GameMap,
-        );
+/// Return a pixel in the shared base-game master space.
+///
+/// M00 and M01 use the same 10496-square affine, so changing between those
+/// layers needs no numeric transform. DLC map families are deliberately not
+/// accepted here.
+fn shared_base_game_pixel(frame: &TelemetryV3, target_master: &str) -> Option<egui::Vec2> {
+    let current_master = frame.map_master()?;
+    if !matches!(current_master, "M00" | "M01") || !matches!(target_master, "M00" | "M01") {
+        return None;
+    }
+    Some(egui::vec2(frame.map_x, frame.map_y))
+}
+
+fn frame_to_master_px(frame: &TelemetryV3, mode: DisplayMode) -> (egui::Vec2, PositionSource) {
+    let active_master = selected_master(frame, mode);
+    if let Some(map_px) = shared_base_game_pixel(frame, active_master) {
+        return (map_px, PositionSource::GameMap);
     }
     let (world_x, world_z) = frame_to_world(frame);
     (
@@ -349,11 +415,10 @@ fn frame_to_master_px(frame: &TelemetryV3) -> (egui::Vec2, PositionSource) {
     )
 }
 
-fn frame_to_direction(frame: &TelemetryV3) -> f32 {
-    if has_native_game_map(frame) {
-        (frame.map_angle_deg - 90.0).to_radians()
-    } else {
-        frame.yaw + PI / 2.0
+fn frame_to_direction(frame: &TelemetryV3, source: PositionSource) -> f32 {
+    match source {
+        PositionSource::GameMap => (frame.map_angle_deg - 90.0).to_radians(),
+        PositionSource::WorldFallback => frame.yaw + PI / 2.0,
     }
 }
 
@@ -377,7 +442,19 @@ mod tests {
     }
 
     #[test]
-    fn loaded_game_map_pixels_are_preferred() {
+    fn display_mode_cycles_through_all_three_modes() {
+        let mut mode = DisplayMode::default();
+        assert_eq!(mode, DisplayMode::Automatic);
+        mode = mode.next();
+        assert_eq!(mode, DisplayMode::AlwaysOverworld);
+        mode = mode.next();
+        assert_eq!(mode, DisplayMode::AlwaysUnderground);
+        mode = mode.next();
+        assert_eq!(mode, DisplayMode::Automatic);
+    }
+
+    #[test]
+    fn automatic_mode_uses_the_current_loaded_layer() {
         for (map_id, underground, master) in [(0, 0, "M00"), (0, 1, "M01")] {
             let mut frame = TelemetryV3::default();
             frame.map_valid = 1;
@@ -388,11 +465,39 @@ mod tests {
             frame.map_angle_deg = 142.0;
 
             assert_eq!(frame.map_master(), Some(master));
-            let (map_px, source) = frame_to_master_px(&frame);
+            assert_eq!(selected_master(&frame, DisplayMode::Automatic), master);
+            let (map_px, source) = frame_to_master_px(&frame, DisplayMode::Automatic);
             assert_eq!(source, PositionSource::GameMap);
             assert_eq!(map_px, egui::vec2(3699.2, 7350.1));
-            assert_eq!(frame_to_direction(&frame), 52.0f32.to_radians());
+            assert_eq!(frame_to_direction(&frame, source), 52.0f32.to_radians());
         }
+    }
+
+    #[test]
+    fn forced_modes_reuse_shared_base_game_pixels_in_both_directions() {
+        let mut frame = TelemetryV3::default();
+        frame.map_valid = 1;
+        frame.map_id = 0;
+        frame.underground = 1;
+        frame.map_x = 4578.2;
+        frame.map_y = 7030.8;
+        frame.map_angle_deg = 130.6;
+
+        let (map_px, source) = frame_to_master_px(&frame, DisplayMode::AlwaysOverworld);
+        assert_eq!(selected_master(&frame, DisplayMode::AlwaysOverworld), "M00");
+        assert_eq!(source, PositionSource::GameMap);
+        assert_eq!(map_px, egui::vec2(4578.2, 7030.8));
+        assert!((frame_to_direction(&frame, source) - 40.6f32.to_radians()).abs() < 1e-6);
+
+        frame.underground = 0;
+        let (map_px, source) = frame_to_master_px(&frame, DisplayMode::AlwaysUnderground);
+        assert_eq!(
+            selected_master(&frame, DisplayMode::AlwaysUnderground),
+            "M01"
+        );
+        assert_eq!(source, PositionSource::GameMap);
+        assert_eq!(map_px, egui::vec2(4578.2, 7030.8));
+        assert!((frame_to_direction(&frame, source) - 40.6f32.to_radians()).abs() < 1e-6);
     }
 
     #[test]
@@ -400,15 +505,33 @@ mod tests {
         let mut frame = TelemetryV3::default();
         frame.block_origin = (60 << 24) | (51 << 16) | (45 << 8);
 
-        let (map_px, source) = frame_to_master_px(&frame);
+        let (map_px, source) = frame_to_master_px(&frame, DisplayMode::Automatic);
         assert_eq!(source, PositionSource::WorldFallback);
         assert_eq!(map_px, egui::vec2(6016.0, 4992.0));
 
+        let (map_px, source) = frame_to_master_px(&frame, DisplayMode::AlwaysUnderground);
+        assert_eq!(
+            selected_master(&frame, DisplayMode::AlwaysUnderground),
+            "M01"
+        );
+        assert_eq!(source, PositionSource::WorldFallback);
+        assert_eq!(map_px, egui::vec2(6016.0, 4992.0));
+    }
+
+    #[test]
+    fn forced_base_game_modes_do_not_reuse_dlc_pixels() {
+        let mut frame = TelemetryV3::default();
         frame.map_valid = 1;
         frame.map_id = 10;
         frame.map_x = 100.0;
         frame.map_y = 100.0;
         assert_eq!(frame.map_master(), Some("M10"));
-        assert_eq!(frame_to_master_px(&frame).1, PositionSource::WorldFallback);
+
+        for mode in [DisplayMode::AlwaysOverworld, DisplayMode::AlwaysUnderground] {
+            assert_eq!(
+                frame_to_master_px(&frame, mode).1,
+                PositionSource::WorldFallback
+            );
+        }
     }
 }
