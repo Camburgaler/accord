@@ -21,7 +21,7 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use telemetry::{TelemetrySocket, TelemetryV3};
+use telemetry::{TelemetrySocket, TelemetryV2};
 
 const BUILD_ID: &str = "2.7.2-8f76807d-debug-save3";
 const ENABLE_TASK_REGISTRATION: bool = true;
@@ -376,7 +376,7 @@ fn run_worker() {
                         }
                     }
 
-                    let mut frame = TelemetryV3 {
+                    let mut frame = TelemetryV2 {
                         timestamp_ms: now_ms,
                         yaw,
                         local_x: delta_x,
@@ -399,8 +399,8 @@ fn run_worker() {
 
                     let bytes: &[u8] = unsafe {
                         std::slice::from_raw_parts(
-                            &frame as *const TelemetryV3 as *const u8,
-                            TelemetryV3::SIZE,
+                            &frame as *const TelemetryV2 as *const u8,
+                            TelemetryV2::SIZE,
                         )
                     };
 
