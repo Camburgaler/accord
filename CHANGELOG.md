@@ -60,10 +60,3 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A shared telemetry crate and Cargo workspace for the DLL, bridge, and GUI.
 - An egui live minimap with a bundled overworld image, trial-and-error map
   projection, red direction marker, and scroll zoom.
-
-### Changed
-
-- Reduced the telemetry payload to the timestamp, position, and yaw used by
-  the bridge and GUI.
-- Moved socket connection attempts outside the socket mutex so connecting does
-  not hold the lock.
