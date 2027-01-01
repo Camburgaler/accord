@@ -39,6 +39,8 @@ const MASTER_OFFSET_X: f32 = -7168.0;
 const MASTER_OFFSET_Y: f32 = 16640.0;
 const MASTER_PX: f32 = 10496.0;
 const NATIVE_MASTERS: [&str; 2] = ["M00", "M01"];
+const PLAYER_MARKER_NATIVE_SIZE: [usize; 2] = [72, 150];
+const PLAYER_MARKER_DISPLAY_HEIGHT: f32 = 36.0;
 
 // The area digit of overworld cell ids (60: Lands Between, 61: underground).
 const AREA_OVERWORLD: u8 = 60;
@@ -134,9 +136,31 @@ fn map_viewport(ui: &mut egui::Ui) -> (egui::Rect, egui::Response) {
     (rect, response)
 }
 
+fn player_marker_mesh(
+    texture_id: egui::TextureId,
+    center: egui::Pos2,
+    rotation: f32,
+) -> egui::Mesh {
+    let size = egui::vec2(
+        PLAYER_MARKER_DISPLAY_HEIGHT * PLAYER_MARKER_NATIVE_SIZE[0] as f32
+            / PLAYER_MARKER_NATIVE_SIZE[1] as f32,
+        PLAYER_MARKER_DISPLAY_HEIGHT,
+    );
+    let rect = egui::Rect::from_center_size(center, size);
+    let mut mesh = egui::Mesh::with_texture(texture_id);
+    mesh.add_rect_with_uv(
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+    mesh.rotate(egui::emath::Rot2::from_angle(rotation), center);
+    mesh
+}
+
 struct GuiApp {
     latest: Arc<Mutex<Option<TelemetryV3>>>,
     maps: MapTextures,
+    player_marker: TextureHandle,
     camera: Camera,
     zoom: f32,
     show_debug: bool,
@@ -306,21 +330,12 @@ impl App for GuiApp {
                     );
                 });
 
-                let angle = frame_to_direction(frame, source);
-                let dir: egui::Vec2 = egui::vec2(angle.cos(), angle.sin());
-
-                let size: f32 = 8.0;
-                let points: [egui::Pos2; 3] = [
-                    marker_screen_pos + dir * size,
-                    marker_screen_pos + egui::vec2(-dir.y, dir.x) * size * 0.6,
-                    marker_screen_pos + egui::vec2(dir.y, -dir.x) * size * 0.6,
-                ];
-
-                ui.painter().add(egui::Shape::convex_polygon(
-                    points.to_vec(),
-                    egui::Color32::RED,
-                    egui::Stroke::NONE,
-                ));
+                let rotation = frame_to_marker_rotation(frame, source);
+                ui.painter().add(egui::Shape::mesh(player_marker_mesh(
+                    self.player_marker.id(),
+                    marker_screen_pos,
+                    rotation,
+                )));
 
                 let scroll_y = ctx.input(|i| i.smooth_scroll_delta.y);
                 if scroll_y != 0.0 {
@@ -383,9 +398,11 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|_cc: &eframe::CreationContext<'_>| {
             let maps = load_maps(&_cc.egui_ctx);
+            let player_marker = load_player_marker(&_cc.egui_ctx);
             Ok(Box::new(GuiApp {
                 latest,
                 maps,
+                player_marker,
                 camera: Camera::default(),
                 zoom: 1.0,
                 show_debug: false,
@@ -402,42 +419,57 @@ fn load_maps(ctx: &egui::Context) -> MapTextures {
         .collect()
 }
 
-/// Load one stitched native master generated from the local game install.
-fn load_map(ctx: &egui::Context, master: &'static str) -> TextureHandle {
-    let filename = format!("master_{master}.png");
+fn load_asset(
+    ctx: &egui::Context,
+    texture_name: &str,
+    filename: &str,
+) -> (TextureHandle, [usize; 2]) {
     let mut candidates: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join(&filename));
-            candidates.push(dir.join("../../.map-assets/cache").join(&filename));
+            candidates.push(dir.join(filename));
+            candidates.push(dir.join("../../.map-assets/cache").join(filename));
         }
     }
     candidates.push(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.map-assets/cache")
-            .join(&filename),
+            .join(filename),
     );
 
     let path = candidates
         .iter()
         .find(|path| path.is_file())
-        .unwrap_or_else(|| {
-            panic!("could not find native {master} master; looked in {candidates:?}")
-        });
+        .unwrap_or_else(|| panic!("could not find {filename}; looked in {candidates:?}"));
     let image = image::open(path)
         .unwrap_or_else(|error| panic!("failed to load {}: {error}", path.display()))
         .to_rgba8();
-    assert_eq!(
-        (image.width(), image.height()),
-        (MASTER_PX as u32, MASTER_PX as u32),
-        "native {master} master has unexpected dimensions"
-    );
-
     let size: [usize; 2] = [image.width() as usize, image.height() as usize];
     let pixels = image.into_raw();
     let color_image = ColorImage::from_rgba_unmultiplied(size, &pixels);
+    let texture = ctx.load_texture(texture_name, color_image, egui::TextureOptions::LINEAR);
+    (texture, size)
+}
 
-    ctx.load_texture(master, color_image, egui::TextureOptions::LINEAR)
+/// Load one stitched native master generated from the local game install.
+fn load_map(ctx: &egui::Context, master: &'static str) -> TextureHandle {
+    let filename = format!("master_{master}.png");
+    let (texture, size) = load_asset(ctx, master, &filename);
+    assert_eq!(
+        size, [MASTER_PX as usize; 2],
+        "native {master} master has unexpected dimensions"
+    );
+    texture
+}
+
+/// Load the native `MENU_MAP_Player_01` sprite extracted from the game atlas.
+fn load_player_marker(ctx: &egui::Context) -> TextureHandle {
+    let (texture, size) = load_asset(ctx, "player_marker", "player_marker.png");
+    assert_eq!(
+        size, PLAYER_MARKER_NATIVE_SIZE,
+        "native player marker has unexpected dimensions"
+    );
+    texture
 }
 
 /// Unpack the packed BlockId into (area, grid_x, grid_z, index).
@@ -507,6 +539,11 @@ fn frame_to_direction(frame: &TelemetryV3, source: PositionSource) -> f32 {
     }
 }
 
+/// Rotate the native upward-facing sprite into the telemetry direction.
+fn frame_to_marker_rotation(frame: &TelemetryV3, source: PositionSource) -> f32 {
+    frame_to_direction(frame, source) + PI / 2.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,11 +576,72 @@ mod tests {
     }
 
     #[test]
+    fn native_marker_rotation_matches_telemetry_angles() {
+        let mut frame = TelemetryV3::default();
+        frame.map_angle_deg = 142.0;
+        frame.yaw = 0.25;
+
+        assert!(
+            (frame_to_marker_rotation(&frame, PositionSource::GameMap) - 142.0f32.to_radians())
+                .abs()
+                < 1e-6
+        );
+        assert!(
+            (frame_to_marker_rotation(&frame, PositionSource::WorldFallback) - (frame.yaw + PI))
+                .abs()
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn native_marker_mesh_preserves_aspect_and_rotates_around_player() {
+        let center = egui::pos2(400.0, 300.0);
+        let unrotated = player_marker_mesh(egui::TextureId::default(), center, 0.0);
+        let bounds = unrotated.calc_bounds();
+        let expected_width = PLAYER_MARKER_DISPLAY_HEIGHT * PLAYER_MARKER_NATIVE_SIZE[0] as f32
+            / PLAYER_MARKER_NATIVE_SIZE[1] as f32;
+        assert!((bounds.width() - expected_width).abs() < 1e-4);
+        assert!((bounds.height() - PLAYER_MARKER_DISPLAY_HEIGHT).abs() < 1e-4);
+
+        let rotated = player_marker_mesh(egui::TextureId::default(), center, PI / 2.0);
+        assert_eq!(rotated.vertices.len(), 4);
+        assert_eq!(rotated.indices.len(), 6);
+        let top_midpoint = egui::pos2(
+            (rotated.vertices[0].pos.x + rotated.vertices[1].pos.x) / 2.0,
+            (rotated.vertices[0].pos.y + rotated.vertices[1].pos.y) / 2.0,
+        );
+        let half_height = PLAYER_MARKER_DISPLAY_HEIGHT / 2.0;
+        assert!((top_midpoint.x - (center.x + half_height)).abs() < 1e-4);
+        assert!((top_midpoint.y - center.y).abs() < 1e-4);
+
+        let average_x = rotated
+            .vertices
+            .iter()
+            .map(|vertex| vertex.pos.x)
+            .sum::<f32>()
+            / 4.0;
+        let average_y = rotated
+            .vertices
+            .iter()
+            .map(|vertex| vertex.pos.y)
+            .sum::<f32>()
+            / 4.0;
+        assert!((average_x - center.x).abs() < 1e-4);
+        assert!((average_y - center.y).abs() < 1e-4);
+    }
+
+    #[test]
     fn f_key_requests_snap_to_player() {
         let ctx = egui::Context::default();
+        let player_marker = ctx.load_texture(
+            "test-player-marker",
+            ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+            egui::TextureOptions::LINEAR,
+        );
         let mut app = GuiApp {
             latest: Arc::new(Mutex::new(None)),
             maps: HashMap::new(),
+            player_marker,
             camera: Camera::default(),
             zoom: 1.0,
             show_debug: false,
