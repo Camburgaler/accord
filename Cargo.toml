@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/telemetry", "crates/bridge", "crates/gui"]
+members = ["crates/telemetry", "crates/bridge", "crates/gui", "crates/accord-debug"]
 
 [package]
 name = "accord"

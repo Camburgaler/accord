@@ -69,3 +69,61 @@ Build the DLL, start `bridge`, start `gui`, inject the DLL into the game and
 the GUI will center on the player. The GUI looks for
 `tlb_overworld_map_half.jpg` next to the executable and falls back to
 `crates/gui/src/assets/`.
+
+### Save-isolated debug DLL
+
+The workspace also builds `target/release/accord_debug.dll`. This is a separate
+debug binary; the save-redirection code is not linked into `accord.dll`. The
+first debug round contains save isolation and the existing telemetry only, not
+gameplay cheats.
+
+ModEngine2 calls the debug DLL's exported `modengine_ext_init` after
+`LoadLibrary` returns and before the game entry point. Cloning and patching finish
+in that callback. Direct injection without this callback leaves the DLL inert.
+Returning false from the callback is intentional, so ModEngine2 may log that the
+DLL is not a modengine extension after initialization succeeds.
+
+The debug DLL requires both file and product versions 2.7.2.0 and the exact
+executable SHA-256 `f9118fea2cfd8fa3901e8060bfadb1552cb2471771ded8a5b662c4e298ffb328`.
+It validates the pinned UTF-16 `.sl2` literal at RVA `0x3200830`, its read-only
+`.rdata` section, and 32 preceding plus 16 following bytes. The site is checked
+before cloning and again before writing. It changes the literal to `.ad2` for the
+lifetime of the debug process and logs the evidence. Any initialization failure
+shows an error and terminates the process before game entry rather than falling
+back to a normal-save session.
+
+Set `ACCORD_DEBUG_SAVE_DIR` to the absolute folder containing `ER0000.sl2` (or an
+existing `ER0000.ad2`) before every debug launch. Automatic profile selection is
+deliberately disabled so Accord cannot clone an ambiguous or unintended character.
+
+When `ER0000.ad2` does not exist, the DLL locks the source against new sharing,
+copies it to a temporary file in the same directory, and compares the copy using
+the same locked source handle. It flushes and atomically renames the verified
+file without replacing an existing file. An available backup is committed first,
+the main save second, and `ER0000.ad2.accord-complete` last. The versioned marker
+records the initial hashes and sizes. Existing unmarked or incomplete debug saves
+are rejected; a valid marker is required on later launches. Marker hashes describe
+the initial clone only and are not expected to match later debug progress.
+Reparse points, hardlinks, and aliased files are rejected. Existing debug saves
+are never overwritten. Close every Elden Ring instance before the first clone.
+
+To validate save isolation:
+
+1. Back up the normal save and close all Elden Ring instances. Use an offline
+   test profile and do not use Steam Cloud during this validation.
+2. Set `ACCORD_DEBUG_SAVE_DIR` to the exact save folder. Use a separate ModEngine2
+   config containing only `accord_debug.dll`. Do not load normal Accord, the MSB
+   probe, Seamless Co-op, or another save-changing mod, and disable file mods.
+3. Launch and inspect `%TEMP%\accord-crash-2.7.2-8f76807d-debug-save3-<pid>.log`.
+   The first run should report `cloned_save=true` and the pinned `.sl2` to `.ad2`
+   patch. Later runs should report `cloned_save=false`.
+4. Load the cloned character, play briefly, and quit through the game. Confirm
+   that `ER0000.ad2` changes while the normal `ER0000.sl2` hash remains unchanged.
+5. Relaunch and confirm that debug progress persists and the normal save still
+   remains unchanged. Also check enumeration and backup recovery.
+
+If initialization fails, the process closes before game entry. Send the log
+before retrying or using any future gameplay-debug functions. Save enumeration,
+backup behavior, Steam Cloud exclusion, and the literal's actual I/O role remain
+live-validation items even though its build identity and location are pinned.
+Never load the normal and debug DLLs into the same process.

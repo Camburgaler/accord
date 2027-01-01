@@ -1,0 +1,13 @@
+[package]
+name = "accord-debug"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eldenring = { git = "https://github.com/vswarte/fromsoftware-rs.git", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+fromsoftware-shared = { git = "https://github.com/vswarte/fromsoftware-rs", rev = "8f76807d4bb5df9e71cedf35592a12cb11c7888c" }
+telemetry = { path = "../telemetry", package = "telemetry" }
+
+[lib]
+name = "accord_debug"
+crate-type = ["cdylib"]
