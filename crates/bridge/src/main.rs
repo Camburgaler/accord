@@ -4,7 +4,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use telemetry::{TelemetrySocket, TelemetryV3};
+use telemetry::{TelemetrySocket, TelemetryV2};
 
 fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:5555")?;
@@ -32,15 +32,15 @@ fn main() -> std::io::Result<()> {
         }
     });
 
-    let mut buf = [0u8; TelemetryV3::SIZE];
+    let mut buf = [0u8; TelemetryV2::SIZE];
     let mut last_print: Option<Instant> = None;
     let mut last_print_key: Option<(i32, Option<&'static str>)> = None;
 
     loop {
         lstream.read_exact(&mut buf)?;
 
-        let frame: TelemetryV3 =
-            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV3) };
+        let frame: TelemetryV2 =
+            unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV2) };
         if !frame.has_valid_header() {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -88,7 +88,7 @@ fn main() -> std::io::Result<()> {
         }
 
         let bytes = unsafe {
-            std::slice::from_raw_parts(&frame as *const TelemetryV3 as *const u8, TelemetryV3::SIZE)
+            std::slice::from_raw_parts(&frame as *const TelemetryV2 as *const u8, TelemetryV2::SIZE)
         };
 
         if let Ok(mut sock) = socket.lock() {

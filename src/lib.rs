@@ -16,9 +16,9 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use telemetry::{TelemetrySocket, TelemetryV3};
+use telemetry::{TelemetrySocket, TelemetryV2};
 
-const BUILD_ID: &str = "2.7.2-8f76807d-mapv3";
+const BUILD_ID: &str = "2.7.2-8f76807d-mapv2";
 const ENABLE_TASK_REGISTRATION: bool = true;
 const WORLD_MAP_VIEW_MODEL_OFFSET: usize = 0x250;
 const MAP_LOCATION_OFFSET: usize = 0x24;
@@ -277,7 +277,7 @@ pub unsafe extern "C" fn DllMain(_hmodule: usize, reason: u32) -> bool {
                         }
                     }
 
-                    let mut frame = TelemetryV3 {
+                    let mut frame = TelemetryV2 {
                         timestamp_ms: now_ms,
                         yaw,
                         local_x: delta_x,
@@ -300,8 +300,8 @@ pub unsafe extern "C" fn DllMain(_hmodule: usize, reason: u32) -> bool {
 
                     let bytes: &[u8] = unsafe {
                         std::slice::from_raw_parts(
-                            &frame as *const TelemetryV3 as *const u8,
-                            TelemetryV3::SIZE,
+                            &frame as *const TelemetryV2 as *const u8,
+                            TelemetryV2::SIZE,
                         )
                     };
 

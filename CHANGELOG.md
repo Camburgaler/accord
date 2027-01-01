@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- TelemetryV3 frames (`ACD3`, version 3, 72 bytes) with native map-screen
+- TelemetryV2 frames (`ACD2`, version 2, 72 bytes) with native map-screen
   position, marker angle, map family, and underground state.
 - Support for locally extracted M00 overworld and M01 underground map masters
   and the in-game player marker sprite.
@@ -24,9 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** the DLL, bridge, and GUI now use TelemetryV3 on the wire.
-  Upgrade all three components together; current consumers require the `ACD3`
-  header and 72-byte V3 layout. V1/V2 definitions remain for reference.
+- **Breaking:** the DLL, bridge, and GUI now use TelemetryV2 on the wire.
+  Upgrade all three components together; current consumers require the `ACD2`
+  header, version 2, and 72-byte layout. TelemetryV1 remains for reference.
 - Native game map pixels and marker angle are preferred for M00/M01 positioning.
   The world projection remains a labeled fallback for unverified legacy dungeon
   and DLC M10/M11 cases.

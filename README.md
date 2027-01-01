@@ -9,7 +9,7 @@ GUI.
 ## Current scope
 
 - Windows and Elden Ring executable `2.7.2.0`.
-- `TelemetryV3` frames (`ACD3`, version 3, 72 bytes), emitted every 100 ms.
+- `TelemetryV2` frames (`ACD2`, version 2, 72 bytes), emitted every 100 ms.
 - Native M00 overworld and M01 underground map artwork and player marker.
 - Automatic, always-overworld, and always-underground display modes.
 - Pan, zoom, snap-to-player/follow, and a coordinate debug overlay.
@@ -26,8 +26,8 @@ routing are future work, not features of the current DLL. See the
     eldenring.exe --(DLL, port 5555)--> bridge --(port 5556)--> GUI
 
 - `crates/telemetry` - frame types and the socket wrapper shared by all three
-  binaries. V1 and V2 definitions remain for reference; the current wire
-  format is V3.
+  binaries. TelemetryV1 remains for reference; the current wire
+  format is V2.
 - `src/lib.rs` - the injected cdylib; registers a recurring game task in the
   `ChrIns_PostPhysics` task group and emits a telemetry frame every 100 ms.
 - `crates/bridge` - accepts the game on `127.0.0.1:5555`, relays frames to the
@@ -124,7 +124,7 @@ them does not require an additional numeric coordinate transform.
 
 The game tracks position in several coordinate spaces (block-local, global
 world, havok physics, map screen). A single raw position is therefore not
-enough to place the player on a map; V3 sends both the pieces needed to
+enough to place the player on a map; V2 sends both the pieces needed to
 rebuild a world position and the game's own map-screen location:
 
 | Field | Source | Meaning |
@@ -178,7 +178,7 @@ not loaded; it is not a prompt to tune the old bundled-JPG scale constants.
 The DLL writes flushed checkpoints to the current user's temporary directory:
 
 ```text
-%TEMP%\accord-crash-2.7.2-8f76807d-mapv3-<process-id>.log
+%TEMP%\accord-crash-2.7.2-8f76807d-mapv2-<process-id>.log
 ```
 
 To follow the newest DLL log in PowerShell:

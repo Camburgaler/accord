@@ -7,7 +7,7 @@ use std::{
     net::TcpListener,
     sync::{Arc, Mutex},
 };
-use telemetry::TelemetryV3;
+use telemetry::TelemetryV2;
 
 // --- The Elden Ring map coordinate system ---------------------------------
 //
@@ -32,7 +32,7 @@ use telemetry::TelemetryV3;
 //
 // grid_x / grid_z are the second and third digits of the overworld cell id
 // (m60_<grid_x>_<grid_z>_..) and the master map image the game's own tiles
-// build is MASTER_PX x MASTER_PX pixels. V3 also carries the game's own map
+// build is MASTER_PX x MASTER_PX pixels. V2 also carries the game's own map
 // pixel and layer, which the GUI prefers whenever native artwork is loaded.
 const TILE_WORLD: f32 = 256.0;
 const MASTER_OFFSET_X: f32 = -7168.0;
@@ -158,7 +158,7 @@ fn player_marker_mesh(
 }
 
 struct GuiApp {
-    latest: Arc<Mutex<Option<TelemetryV3>>>,
+    latest: Arc<Mutex<Option<TelemetryV2>>>,
     maps: MapTextures,
     player_marker: TextureHandle,
     camera: Camera,
@@ -352,8 +352,8 @@ impl App for GuiApp {
 }
 
 fn main() -> eframe::Result<()> {
-    let latest: Arc<Mutex<Option<TelemetryV3>>> = Arc::new(Mutex::new(None));
-    let latest_bg: Arc<Mutex<Option<TelemetryV3>>> = latest.clone();
+    let latest: Arc<Mutex<Option<TelemetryV2>>> = Arc::new(Mutex::new(None));
+    let latest_bg: Arc<Mutex<Option<TelemetryV2>>> = latest.clone();
 
     std::thread::spawn(move || {
         let listener: TcpListener =
@@ -363,15 +363,15 @@ fn main() -> eframe::Result<()> {
         let (mut stream, addr) = listener.accept().expect("Failed to accept connection");
         println!("Bridge connected from {:?}", addr);
 
-        let mut buf: [u8; TelemetryV3::SIZE] = [0u8; TelemetryV3::SIZE];
+        let mut buf: [u8; TelemetryV2::SIZE] = [0u8; TelemetryV2::SIZE];
 
         loop {
             if stream.read_exact(&mut buf).is_err() {
                 break;
             }
 
-            let frame: TelemetryV3 =
-                unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV3) };
+            let frame: TelemetryV2 =
+                unsafe { std::ptr::read_unaligned(buf.as_ptr() as *const TelemetryV2) };
             if !frame.has_valid_header() {
                 eprintln!(
                     "Invalid telemetry header: magic={:#x} version={}",
@@ -483,7 +483,7 @@ fn block_origin_parts(block_origin: i32) -> (u8, u8, u8, u8) {
 }
 
 /// Rebuild the global world position from a telemetry frame.
-fn frame_to_world(frame: &TelemetryV3) -> (f32, f32) {
+fn frame_to_world(frame: &TelemetryV2) -> (f32, f32) {
     let (_, grid_x, grid_z, _) = block_origin_parts(frame.block_origin);
     (
         grid_x as f32 * TILE_WORLD + TILE_WORLD / 2.0 + frame.local_x,
@@ -496,7 +496,7 @@ fn world_to_master_px(world_x: f32, world_z: f32) -> egui::Vec2 {
     egui::vec2(world_x + MASTER_OFFSET_X, MASTER_OFFSET_Y - world_z)
 }
 
-fn selected_master(frame: &TelemetryV3, mode: DisplayMode) -> &'static str {
+fn selected_master(frame: &TelemetryV2, mode: DisplayMode) -> &'static str {
     match mode {
         DisplayMode::Automatic => frame
             .map_master()
@@ -512,7 +512,7 @@ fn selected_master(frame: &TelemetryV3, mode: DisplayMode) -> &'static str {
 /// M00 and M01 use the same 10496-square affine, so changing between those
 /// layers needs no numeric transform. DLC map families are deliberately not
 /// accepted here.
-fn shared_base_game_pixel(frame: &TelemetryV3, target_master: &str) -> Option<egui::Vec2> {
+fn shared_base_game_pixel(frame: &TelemetryV2, target_master: &str) -> Option<egui::Vec2> {
     let current_master = frame.map_master()?;
     if !matches!(current_master, "M00" | "M01") || !matches!(target_master, "M00" | "M01") {
         return None;
@@ -520,7 +520,7 @@ fn shared_base_game_pixel(frame: &TelemetryV3, target_master: &str) -> Option<eg
     Some(egui::vec2(frame.map_x, frame.map_y))
 }
 
-fn frame_to_master_px(frame: &TelemetryV3, mode: DisplayMode) -> (egui::Vec2, PositionSource) {
+fn frame_to_master_px(frame: &TelemetryV2, mode: DisplayMode) -> (egui::Vec2, PositionSource) {
     let active_master = selected_master(frame, mode);
     if let Some(map_px) = shared_base_game_pixel(frame, active_master) {
         return (map_px, PositionSource::GameMap);
@@ -532,7 +532,7 @@ fn frame_to_master_px(frame: &TelemetryV3, mode: DisplayMode) -> (egui::Vec2, Po
     )
 }
 
-fn frame_to_direction(frame: &TelemetryV3, source: PositionSource) -> f32 {
+fn frame_to_direction(frame: &TelemetryV2, source: PositionSource) -> f32 {
     match source {
         PositionSource::GameMap => (frame.map_angle_deg - 90.0).to_radians(),
         PositionSource::WorldFallback => frame.yaw + PI / 2.0,
@@ -540,7 +540,7 @@ fn frame_to_direction(frame: &TelemetryV3, source: PositionSource) -> f32 {
 }
 
 /// Rotate the native upward-facing sprite into the telemetry direction.
-fn frame_to_marker_rotation(frame: &TelemetryV3, source: PositionSource) -> f32 {
+fn frame_to_marker_rotation(frame: &TelemetryV2, source: PositionSource) -> f32 {
     frame_to_direction(frame, source) + PI / 2.0
 }
 
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn native_marker_rotation_matches_telemetry_angles() {
-        let mut frame = TelemetryV3::default();
+        let mut frame = TelemetryV2::default();
         frame.map_angle_deg = 142.0;
         frame.yaw = 0.25;
 
@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn automatic_mode_uses_the_current_loaded_layer() {
         for (map_id, underground, master) in [(0, 0, "M00"), (0, 1, "M01")] {
-            let mut frame = TelemetryV3::default();
+            let mut frame = TelemetryV2::default();
             frame.map_valid = 1;
             frame.map_id = map_id;
             frame.underground = underground;
@@ -762,7 +762,7 @@ mod tests {
 
     #[test]
     fn forced_modes_reuse_shared_base_game_pixels_in_both_directions() {
-        let mut frame = TelemetryV3::default();
+        let mut frame = TelemetryV2::default();
         frame.map_valid = 1;
         frame.map_id = 0;
         frame.underground = 1;
@@ -789,7 +789,7 @@ mod tests {
 
     #[test]
     fn world_fallback_is_used_without_a_valid_loaded_pixel() {
-        let mut frame = TelemetryV3::default();
+        let mut frame = TelemetryV2::default();
         frame.block_origin = (60 << 24) | (51 << 16) | (45 << 8);
 
         let (map_px, source) = frame_to_master_px(&frame, DisplayMode::Automatic);
@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn forced_base_game_modes_do_not_reuse_dlc_pixels() {
-        let mut frame = TelemetryV3::default();
+        let mut frame = TelemetryV2::default();
         frame.map_valid = 1;
         frame.map_id = 10;
         frame.map_x = 100.0;
