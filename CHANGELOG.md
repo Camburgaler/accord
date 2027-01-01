@@ -46,3 +46,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Trial-and-error map projection constants and the hardcoded map asset path.
 - Commented-out dependency entries from the Cargo manifests.
+
+## 0.1.0 - 2026-01-16
+
+### Added
+
+- Initial injected Elden Ring DLL with a recurring `ChrIns_PostPhysics` task
+  that emits TelemetryV1 every 100 ms.
+- TelemetryV1 frames containing a timestamp, chunk-relative X/Y/Z position,
+  and player yaw over loopback TCP.
+- A TCP bridge that accepts game frames on port 5555 and forwards them to the
+  GUI on port 5556.
+- A shared telemetry crate and Cargo workspace for the DLL, bridge, and GUI.
+- An egui live minimap with a bundled overworld image, trial-and-error map
+  projection, red direction marker, and scroll zoom.
+
+### Changed
+
+- Reduced the telemetry payload to the timestamp, position, and yaw used by
+  the bridge and GUI.
+- Moved socket connection attempts outside the socket mutex so connecting does
+  not hold the lock.
