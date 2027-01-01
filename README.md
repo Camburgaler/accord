@@ -193,3 +193,9 @@ Get-Content $latestLog.FullName -Wait
 Bridge and GUI diagnostics go to their terminal's stdout/stderr. Bridge `t=`
 lines include the cell, local/chunk coordinates, yaw, native map layer and
 pixel, and underground flag.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes. Versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html), and the changelog
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
