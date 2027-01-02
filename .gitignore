@@ -22,3 +22,7 @@ target/
 
 # Local map assets extracted from the user's game installation
 .map-assets/
+
+# Python generator and validation tools
+__pycache__/
+*.py[cod]
